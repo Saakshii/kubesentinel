@@ -1,7 +1,10 @@
+import logging
 from datetime import datetime, timezone
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from kubernetes.client.exceptions import ApiException
+from kubernetes.utils.quantity import parse_quantity
 
 from app.kubernetes.client import KubernetesClients
 from app.schemas.cluster import (
@@ -14,6 +17,10 @@ from app.schemas.cluster import (
     ReplicaSet,
     Service,
 )
+
+logger = logging.getLogger(__name__)
+METRICS_GROUP = "metrics.k8s.io"
+METRICS_VERSION = "v1beta1"
 
 
 class KubernetesDataService:
@@ -30,6 +37,7 @@ class KubernetesDataService:
         except ApiException as exc:
             raise PermissionError(self._permission_message(exc)) from exc
 
+        metrics = self._node_metrics()
         nodes: list[Node] = []
         for item in items:
             conditions = [
@@ -42,14 +50,21 @@ class KubernetesDataService:
                 for condition in (item.status.conditions or [])
             )
             role = "control-plane" if "node-role.kubernetes.io/control-plane" in (item.metadata.labels or {}) else "worker"
+            usage = metrics.get(item.metadata.name, {})
             nodes.append(Node(
                 name=item.metadata.name,
                 status="Ready" if ready else "NotReady",
                 role=role,
                 cpu_capacity=item.status.capacity.get("cpu", "unavailable") if item.status.capacity else "unavailable",
                 memory_capacity=item.status.capacity.get("memory", "unavailable") if item.status.capacity else "unavailable",
-                cpu_usage=None,
-                memory_usage=None,
+                cpu_usage=self._usage_percentage(
+                    usage.get("cpu"),
+                    item.status.capacity.get("cpu") if item.status.capacity else None,
+                ),
+                memory_usage=self._usage_percentage(
+                    usage.get("memory"),
+                    item.status.capacity.get("memory") if item.status.capacity else None,
+                ),
                 conditions=conditions,
                 simulated=False,
             ))
@@ -81,6 +96,7 @@ class KubernetesDataService:
         except ApiException as exc:
             raise PermissionError(self._permission_message(exc)) from exc
 
+        metrics = self._pod_metrics(namespace)
         pods: list[Pod] = []
         for item in pod_list.items:
             pod_status = item.status.phase or "Unknown"
@@ -112,6 +128,8 @@ class KubernetesDataService:
             elif owner_kind == "Deployment":
                 deployment = owner_name
 
+            metric = metrics.get((item.metadata.namespace, item.metadata.name), {})
+            containers = metric.get("containers", [])
             pods.append(Pod(
                 name=item.metadata.name,
                 namespace=item.metadata.namespace,
@@ -119,8 +137,8 @@ class KubernetesDataService:
                 status=pod_status,
                 restart_count=restart_count,
                 node=item.spec.node_name or "unassigned",
-                cpu=None,
-                memory=None,
+                cpu=self._format_cpu(self._sum_container_usage(containers, "cpu")),
+                memory=self._format_memory(self._sum_container_usage(containers, "memory")),
                 simulated=False,
             ))
 
@@ -128,6 +146,107 @@ class KubernetesDataService:
             pods = [pod for pod in pods if pod.status.lower() == status.lower()]
         self._touch()
         return pods
+
+    def _node_metrics(self) -> dict[str, dict[str, Any]]:
+        try:
+            response = self.clients.custom_objects.list_cluster_custom_object(
+                group=METRICS_GROUP,
+                version=METRICS_VERSION,
+                plural="nodes",
+            )
+        except ApiException as exc:
+            logger.warning(
+                "Kubernetes node metrics are unavailable (status=%s): %s",
+                exc.status,
+                exc.reason,
+            )
+            return {}
+
+        return {
+            item["metadata"]["name"]: item.get("usage", {})
+            for item in response.get("items", [])
+            if item.get("metadata", {}).get("name")
+        }
+
+    def _pod_metrics(self, namespace: str | None) -> dict[tuple[str, str], dict[str, Any]]:
+        try:
+            if namespace:
+                response = self.clients.custom_objects.list_namespaced_custom_object(
+                    group=METRICS_GROUP,
+                    version=METRICS_VERSION,
+                    namespace=namespace,
+                    plural="pods",
+                )
+            else:
+                response = self.clients.custom_objects.list_cluster_custom_object(
+                    group=METRICS_GROUP,
+                    version=METRICS_VERSION,
+                    plural="pods",
+                )
+        except ApiException as exc:
+            logger.warning(
+                "Kubernetes pod metrics are unavailable (status=%s): %s",
+                exc.status,
+                exc.reason,
+            )
+            return {}
+
+        return {
+            (item["metadata"]["namespace"], item["metadata"]["name"]): item
+            for item in response.get("items", [])
+            if item.get("metadata", {}).get("namespace")
+            and item.get("metadata", {}).get("name")
+        }
+
+    @staticmethod
+    def _usage_percentage(usage: str | None, capacity: str | None) -> str | None:
+        if usage is None or capacity is None:
+            return None
+        try:
+            usage_value = parse_quantity(usage)
+            capacity_value = parse_quantity(capacity)
+        except (TypeError, ValueError) as exc:
+            logger.warning("Invalid Kubernetes resource quantity: %s", exc)
+            return None
+        if capacity_value <= 0:
+            return None
+        return f"{int(usage_value * 100 / capacity_value)}%"
+
+    @staticmethod
+    def _sum_container_usage(containers: list[dict[str, Any]], resource: str) -> Decimal | None:
+        values: list[Decimal] = []
+        for container in containers:
+            usage = container.get("usage", {})
+            value = usage.get(resource) if isinstance(usage, dict) else None
+            if value is None:
+                continue
+            try:
+                values.append(parse_quantity(value))
+            except (TypeError, ValueError) as exc:
+                logger.warning("Invalid pod %s usage quantity: %s", resource, exc)
+        return sum(values, Decimal(0)) if values else None
+
+    @staticmethod
+    def _format_cpu(value: Decimal | None) -> str | None:
+        if value is None:
+            return None
+        milli_cores = (value * 1000).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+        return f"{int(milli_cores)}m"
+
+    @staticmethod
+    def _format_memory(value: Decimal | None) -> str | None:
+        if value is None:
+            return None
+        units = (
+            ("Gi", Decimal(1024**3)),
+            ("Mi", Decimal(1024**2)),
+            ("Ki", Decimal(1024)),
+        )
+        for suffix, divisor in units:
+            amount = value / divisor
+            if amount >= 1 and amount == amount.to_integral_value():
+                return f"{int(amount)}{suffix}"
+        return f"{int(value)}B"
 
     def deployments(self) -> list[Deployment]:
         try:

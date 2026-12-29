@@ -23,6 +23,15 @@ DATA_MODE=real
 IN_CLUSTER=true
 ```
 
-The backend uses the official Kubernetes Python client and read-only list/get operations. If kubeconfig loading or ordinary discovery permissions fail, it automatically falls back to demo mode and reports the fallback reason.
+The backend uses the official Kubernetes Python client for read-only discovery. It reads node and pod usage from the Kubernetes Metrics API (`metrics.k8s.io`), typically provided by Metrics Server. Give the backend identity read access to the resources it lists, including Metrics API `nodes` and `pods`.
 
-Metrics are not inferred: pod CPU and memory values remain unavailable unless a metrics source is implemented in a later phase.
+Verify that Metrics Server is available from the same cluster context used by the backend:
+
+```powershell
+kubectl top nodes
+kubectl top pods -A
+```
+
+If these commands fail, the dashboard leaves usage values unavailable and the backend logs the Metrics API error; resource discovery remains available. In local development clusters such as Docker Desktop, Metrics Server may reject kubelet certificates that do not contain the node IP. `--kubelet-insecure-tls` can work around that specific issue locally, but disables certificate verification and must not be used in production.
+
+Pod CPU and memory values represent summed live container usage, not configured requests or limits. Node usage is shown as a percentage of node capacity.

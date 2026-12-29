@@ -8,6 +8,7 @@ from kubernetes.client.exceptions import ApiException
 class KubernetesClients:
     core: client.CoreV1Api
     apps: client.AppsV1Api
+    custom_objects: client.CustomObjectsApi
 
 
 class KubernetesClientError(RuntimeError):
@@ -37,4 +38,5 @@ def create_kubernetes_clients(
     return KubernetesClients(
         core=client.CoreV1Api(api_client),
         apps=client.AppsV1Api(api_client),
+        custom_objects=client.CustomObjectsApi(api_client),
     )

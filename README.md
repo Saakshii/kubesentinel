@@ -1,72 +1,26 @@
-# kubesentinel
 # KubeSentinel
 
-KubeSentinel is an AI-ready Kubernetes reliability platform for monitoring simulated or real cluster health. Phase 1 provides a runnable demo backend and dashboard; real Kubernetes discovery is intentionally deferred to later phases.
+KubeSentinel is a Kubernetes reliability dashboard with demo mode and read-only discovery of a real cluster. In real mode, it can display live node and pod CPU/memory usage when the Kubernetes Metrics API is available.
 
-## Features in Phase 1
+## Features
 
-- FastAPI health and cluster overview endpoints
-- SQLite-backed application database
-- Severity-based workload and node detection
-- Simulated nodes, namespaces, pods, deployments, events and alerts
-- Demo scenario activation API
-- Responsive React and TypeScript dashboard
-- Docker Compose development setup
-- Read-only, demo-first architecture
+- Cluster overview with nodes, namespaces, workloads, events, and alerts
+- Live resource usage from `metrics.k8s.io` in real-cluster mode
+- Demo mode and demo scenarios for trying the dashboard without a cluster
+- Investigations, recommendations, and review/audit workflows
+- FastAPI backend, React/TypeScript frontend, and SQLite application storage
+- Kubernetes access is read-only; the dashboard does not apply workload changes
 
-## Quick Start
+## Getting started
 
-### Backend
+See [SETUP.md](SETUP.md) for prerequisites and step-by-step instructions for local development, Docker Compose, tests, and real-cluster mode.
 
-```powershell
-cd C:\Users\ASUS\Desktop\kubesentinel
-py -3.12 -m venv .venv
-.venv\Scripts\Activate.ps1
-python -m pip install -r backend\requirements.txt
-cd backend
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
-```
+The backend defaults to demo mode. Real-cluster mode requires a usable kubeconfig and read permissions for the discovered Kubernetes resources. Live usage additionally requires Metrics Server (or another provider for the Kubernetes Metrics API). See [Kubernetes setup](docs/kubernetes-setup.md).
 
-API documentation: http://127.0.0.1:8000/docs
+## Local URLs
 
-### Frontend
+- Dashboard: http://localhost:5173
+- Backend API: http://127.0.0.1:8000
+- Interactive API docs: http://127.0.0.1:8000/docs
 
-```powershell
-cd C:\Users\ASUS\Desktop\kubesentinel\frontend
-npm install
-npm run dev
-```
-
-Dashboard: http://localhost:5173
-
-The backend defaults to demo mode. Set `DATA_MODE=real` only after real-cluster discovery is implemented.
-
-## API
-
-- `GET /api/health`
-- `GET /api/cluster/overview`
-- `GET /api/cluster/nodes`
-- `GET /api/namespaces`
-- `GET /api/pods`
-- `GET /api/deployments`
-- `GET /api/events`
-- `GET /api/alerts`
-- `GET /api/demo/scenarios`
-- `POST /api/demo/scenarios/{scenario_id}`
-
-## Docker
-
-```powershell
-docker compose up --build
-```
-
-## Development
-
-```powershell
-cd backend
-pytest -q
-```
-
-## Repository Boundary
-
-No commits or pushes are created automatically. Review changes locally and commit manually.
+Docker Compose serves the app in demo mode by default.
