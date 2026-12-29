@@ -11,6 +11,16 @@ KubeSentinel is a Kubernetes reliability dashboard with demo mode and read-only 
 - FastAPI backend, React/TypeScript frontend, and SQLite application storage
 - Kubernetes access is read-only; the dashboard does not apply workload changes
 
+## Technology
+
+- **Backend:** Python 3.12, FastAPI, Uvicorn, Pydantic, SQLAlchemy
+- **Frontend:** React 19, TypeScript 5.8, Vite 6, Recharts
+- **Cluster integration:** Kubernetes Python client; live usage through the Kubernetes Metrics API (`metrics.k8s.io`)
+- **Application database:** SQLite by default
+- **Development/deployment:** Docker and Docker Compose
+
+Investigations currently use deterministic rule-based analysis. LangGraph is listed as a backend dependency, but the current workflow does not use it to generate findings.
+
 ## Getting started
 
 See [SETUP.md](SETUP.md) for prerequisites and step-by-step instructions for local development, Docker Compose, tests, and real-cluster mode.
